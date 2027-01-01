@@ -807,14 +807,18 @@ static struct platform_driver bq24296_user_space_driver = {
 		   },
 };
 //lenovo-sw mahj2 modify at 20150318 Begin
+#ifndef CONFIG_OF
 static struct i2c_board_info __initdata i2c_bq24296 = { I2C_BOARD_INFO("bq24296", (bq24296_SLAVE_ADDR_WRITE>>1))};
+#endif
 //lenovo-sw mahj2 modify at 20150318 End
 static int __init bq24296_subsys_init(void)
 {
 	int ret = 0;
 
 //lenovo-sw mahj2 modify at 20150318 Begin
+#ifndef CONFIG_OF
     i2c_register_board_info(bq24296_BUSNUM, &i2c_bq24296, 1);
+#endif
 //lenovo-sw mahj2 modify at 20150318 End
 	if (i2c_add_driver(&bq24296_driver) != 0)
 		battery_log(BAT_LOG_CRTI, "[bq24261_init] failed to register bq24261 i2c driver.\n");

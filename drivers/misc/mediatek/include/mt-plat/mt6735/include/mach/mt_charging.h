@@ -130,7 +130,9 @@
 /* For CV_E1_INTERNAL */
 #define CV_E1_INTERNAL
 /* lenovo-sw mahj2 enable pmic to control charging led 2015-06-25 */
+#ifdef CONFIG_MTK_LEDS
 #define LENOVO_USE_PMIC_CONTROL_LED
+#endif
 /* lenovo-sw mahj2 enable pmic to control charging led 2015-06-25 */
 /*lenovo-sw mahj2 added for ntc temp cut 1 degree Begin*/
 #define LENOVO_NTC_TEMP_CUT_2_DEGREE

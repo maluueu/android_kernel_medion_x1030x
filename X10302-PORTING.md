@@ -65,3 +65,53 @@ Its temporary RAM boot image SHA-256:
 The X1030X-dev project keeps the detailed bring-up log, reproduction scripts,
 and decompilation evidence. Subsequent Git commits can change generated version
 strings and therefore rebuilt image hashes without changing these driver sources.
+
+## Packed alpha correction and direct HWC overlays (2027-01-01)
+
+The first packed translator mislabeled byte offsets 0x74/0x75 as src_alpha and
+dst_alpha. In the shipped Lenovo HWC, updateOverlayInputs at 0x27584 instead
+writes the premultiplied factors ONE=0 and SRC_INVERT=2 as two u32 fields at
+slot offsets 0x1c and 0x20. The bytes at 0x74/0x75 are layer metadata, not blend
+factors. ComposerHandler::process at 0x2ff78 supplies the layer type used by the
+old incorrect source-alpha byte. Color-key fields move to 0x28/0x2c.
+
+The broken translation programmed OVL pitch/blending 0x800a12c0: the source
+factor was INV_SRC, suppressing opaque pixels. The corrected translation yields
+0x80a012c0 (4800-byte pitch, source ONE, destination INV_SRC). The native ioctl
+layout and all vendor blobs are unchanged. Static offset assertions cover both
+blend fields, the packed slot and ioctl payload sizes.
+
+Kernel #7, system-setup-02.ext4: sys.boot_completed=1; SurfaceFlinger reports
+HWC enabled and an HWC-composed WelcomeActivity; hardware register dump shows
+0x80a012c0. The owner confirmed Setup Wizard stays visible with direct overlays
+and no client-composition workaround. Disabling idle overlay removal alone had
+not fixed it and was reverted. Idle transitions remain enabled in this test.
+
+REA evidence is saved in the dev repository as
+build-env/lineage-15.1/lenovo-hwc-alpha-evidence.json. The corrected source was
+committed separately from subsequent touchscreen work.
+
+## Goodix touchscreen bring-up (2027-01-01)
+
+The stock DT describes `mediatek,cap_touch` on I2C1 at address 0x5d, with the
+MTK touch platform's reset/interrupt pinctrl states and a 1200x1920 controller
+configuration. The source-built kernel now binds the BSP GT911 driver to that
+platform IRQ/pinctrl arrangement. Probe reads the existing controller config
+and reports the `mtk-tpd` input device at `/dev/input/event2`.
+
+The first live run proved probe and IRQ delivery but Setup Wizard ignored taps.
+`getevent` showed a tap near the lower-right as X=1170, Y=-465: the BSP's
+donor 90-degree calibration matrix was being applied even though this tablet's
+controller config already reports native portrait coordinates. Replacing that
+matrix with the 12-bit identity transform kept the event in the native
+1200x1920 range. On the rebuilt RAM image the owner tapped Next and Setup
+Wizard advanced to language selection. This verifies basic touch navigation;
+multi-touch, edge calibration and suspend/resume remain untested.
+
+Touch-fix `Image.gz-dtb` SHA-256:
+`38c109982b6ea7cebb7566875fb9358b4019562790696b32a30257ad84b711cc`.
+RAM boot image SHA-256:
+`c439ccba6dea8dfabe67307d646d3f6fdd3da2adb4abd0605f3525529640c933`.
+The same RAM system image remains
+`c3dc58612a910728df8e4af9b069e7840dbc3f89d1948ee176f88c5c45fb7834`.
+No device partition was written.

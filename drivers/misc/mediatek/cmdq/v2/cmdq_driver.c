@@ -30,6 +30,17 @@
 #include <mach/mt_irq.h>	/* mt_irq.h is not available on device tree enabled platforms */
 #endif
 
+/* Lenovo MT6753 Android 8.1 userspace carries 38 CMDQ subsystems. */
+#define CMDQ_DTS_COMPAT_SUBSYS_MAX_COUNT 38
+#define CMDQ_IOCTL_QUERY_DTS_COMPAT \
+	_IOC(_IOC_WRITE, CMDQ_IOCTL_MAGIC_NUMBER, 11, 3720)
+
+typedef struct cmdqDTSDataCompatStruct {
+	int32_t eventTable[CMDQ_SYNC_TOKEN_MAX];
+	SubsysStruct subsys[CMDQ_DTS_COMPAT_SUBSYS_MAX_COUNT];
+	uint32_t MDPBaseAddress[CMDQ_MAX_MDP_PA_BASE_COUNT];
+} cmdqDTSDataCompatStruct;
+
 #ifdef CMDQ_OF_SUPPORT
 /**
  * @device tree porting note
@@ -508,6 +519,31 @@ bool cmdq_driver_support_wait_and_receive_event_in_same_tick(void)
 #endif
 }
 
+static long cmdq_ioctl_query_dts_compat(unsigned long param)
+{
+	cmdqDTSDataStruct *dts;
+	cmdqDTSDataCompatStruct *compat;
+
+	BUILD_BUG_ON(sizeof(*compat) != 3720);
+	dts = cmdq_core_get_whole_DTS_Data();
+	compat = kzalloc(sizeof(*compat), GFP_KERNEL);
+	if (!compat)
+		return -ENOMEM;
+	memcpy(compat->eventTable, dts->eventTable, sizeof(dts->eventTable));
+	memcpy(compat->subsys, dts->subsys, sizeof(dts->subsys));
+	memcpy(compat->MDPBaseAddress, dts->MDPBaseAddress,
+	       sizeof(dts->MDPBaseAddress));
+
+	if (copy_to_user((void __user *)param, compat, sizeof(*compat))) {
+		kfree(compat);
+		CMDQ_ERR("Copy compatible device tree information to user space failed\n");
+		return -EFAULT;
+	}
+	kfree(compat);
+
+	return 0;
+}
+
 static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long param)
 {
 	struct cmdqCommandStruct command;
@@ -759,6 +795,8 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 			}
 		} while (0);
 		break;
+	case CMDQ_IOCTL_QUERY_DTS_COMPAT:
+		return cmdq_ioctl_query_dts_compat(param);
 	case CMDQ_IOCTL_QUERY_DTS:
 		do {
 			cmdqDTSDataStruct *pDtsData;
@@ -803,6 +841,7 @@ static long cmdq_ioctl_compat(struct file *pFile, unsigned int code, unsigned lo
 	case CMDQ_IOCTL_READ_ADDRESS_VALUE:
 	case CMDQ_IOCTL_QUERY_CAP_BITS:
 	case CMDQ_IOCTL_QUERY_DTS:
+	case CMDQ_IOCTL_QUERY_DTS_COMPAT:
 	case CMDQ_IOCTL_NOTIFY_ENGINE:
 		/* All ioctl structures should be the same size in 32-bit and 64-bit linux. */
 		return cmdq_ioctl(pFile, code, param);

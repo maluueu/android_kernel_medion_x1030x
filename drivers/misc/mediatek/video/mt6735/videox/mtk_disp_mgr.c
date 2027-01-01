@@ -118,6 +118,30 @@ typedef struct disp_session_info_legacy56_t {
 	unsigned int isOVLDisabled;
 } disp_session_info_legacy56;
 
+/* Lenovo MT6753 HWC uses the 80-byte ABI with original LCM dimensions. */
+typedef struct disp_session_info_legacy80_t {
+	unsigned int session_id;
+	unsigned int maxLayerNum;
+	unsigned int isHwVsyncAvailable;
+	DISP_IF_TYPE displayType;
+	unsigned int displayWidth;
+	unsigned int displayHeight;
+	unsigned int displayFormat;
+	DISP_IF_MODE displayMode;
+	unsigned int vsyncFPS;
+	unsigned int physicalWidth;
+	unsigned int physicalHeight;
+	unsigned int lcmOriginalWidth;
+	unsigned int lcmOriginalHeight;
+	unsigned int isConnected;
+	unsigned int isHDCPSupported;
+	unsigned int isOVLDisabled;
+	unsigned int is3DSupport;
+	unsigned int const_layer_num;
+	unsigned int updateFPS;
+	unsigned int is_updateFPS_stable;
+} disp_session_info_legacy80;
+
 typedef struct disp_session_vsync_config_legacy16_t {
 	unsigned int session_id;
 	unsigned int vsync_cnt;
@@ -170,6 +194,34 @@ static void _session_info_to_legacy56(disp_session_info_legacy56 *legacy_info,
 	legacy_info->isConnected = info->isConnected;
 	legacy_info->isHDCPSupported = info->isHDCPSupported;
 	legacy_info->isOVLDisabled = info->isOVLDisabled;
+}
+
+static void _session_info_to_legacy80(disp_session_info_legacy80 *legacy_info,
+				      const disp_session_info *info)
+{
+	memset(legacy_info, 0, sizeof(*legacy_info));
+	legacy_info->session_id = info->session_id;
+	legacy_info->maxLayerNum = info->maxLayerNum;
+	legacy_info->isHwVsyncAvailable = info->isHwVsyncAvailable;
+	legacy_info->displayType = info->displayType;
+	legacy_info->displayWidth = info->displayWidth;
+	legacy_info->displayHeight = info->displayHeight;
+	legacy_info->displayFormat = info->displayFormat;
+	legacy_info->displayMode = info->displayMode;
+	legacy_info->vsyncFPS = info->vsyncFPS;
+	legacy_info->physicalWidth = info->physicalWidth;
+	legacy_info->physicalHeight = info->physicalHeight;
+	if (DISP_SESSION_TYPE(info->session_id) == DISP_SESSION_PRIMARY) {
+		legacy_info->lcmOriginalWidth = primary_display_get_original_width();
+		legacy_info->lcmOriginalHeight = primary_display_get_original_height();
+	}
+	legacy_info->isConnected = info->isConnected;
+	legacy_info->isHDCPSupported = info->isHDCPSupported;
+	legacy_info->isOVLDisabled = info->isOVLDisabled;
+	legacy_info->is3DSupport = info->is3DSupport;
+	legacy_info->const_layer_num = info->const_layer_num;
+	legacy_info->updateFPS = info->updateFPS;
+	legacy_info->is_updateFPS_stable = info->is_updateFPS_stable;
 }
 
 
@@ -1905,6 +1957,33 @@ int _ioctl_get_info_legacy56(unsigned long arg)
 	return ret;
 }
 
+int _ioctl_get_info_legacy80(unsigned long arg)
+{
+	int ret = 0;
+	void __user *argp = (void __user *)arg;
+	disp_session_info info;
+	disp_session_info_legacy80 legacy_info;
+
+	if (copy_from_user(&legacy_info, argp, sizeof(legacy_info))) {
+		DISPMSG("[FB]: copy_from_user legacy80 failed! line:%d\n", __LINE__);
+		return -EFAULT;
+	}
+
+	memset(&info, 0, sizeof(info));
+	info.session_id = legacy_info.session_id;
+	ret = _fill_session_info(&info);
+	if (ret)
+		return ret;
+	_session_info_to_legacy80(&legacy_info, &info);
+
+	if (copy_to_user(argp, &legacy_info, sizeof(legacy_info))) {
+		DISPMSG("[FB]: copy_to_user legacy80 failed! line:%d\n", __LINE__);
+		ret = -EFAULT;
+	}
+
+	return ret;
+}
+
 int _ioctl_get_is_driver_suspend(unsigned long arg)
 {
 	int ret = 0;
@@ -2425,6 +2504,8 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case DISP_IOCTL_GET_SESSION_INFO:
 	case DISP_IO(208):
 		return _ioctl_get_info(arg);
+	case DISP_IOW(208, disp_session_info_legacy80):
+		return _ioctl_get_info_legacy80(arg);
 	case DISP_IOW(208, disp_session_info_legacy56):
 		return _ioctl_get_info_legacy56(arg);
 	case DISP_IOCTL_GET_IS_DRIVER_SUSPEND:

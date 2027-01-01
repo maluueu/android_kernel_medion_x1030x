@@ -5326,13 +5326,12 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps)
 		ret = dpmgr_path_config(pgc->dpmgr_handle, data_config, NULL);
 	}
 
-	{
 #ifdef MTK_NO_DISP_IN_LK
-		ret = disp_lcm_init(pgc->plcm, 1);
+	ret = disp_lcm_init(pgc->plcm, 1);
 #else
-		ret = disp_lcm_init(pgc->plcm, 0);
+	/* Respect LK's initialized-panel handoff, matching stock behavior. */
+	ret = disp_lcm_init(pgc->plcm, 0);
 #endif
-	}
 
 #ifndef MTK_NO_DISP_IN_LK
 	if (_is_decouple_mode(pgc->session_mode))

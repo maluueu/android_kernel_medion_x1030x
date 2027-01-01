@@ -2000,6 +2000,44 @@ int _ioctl_get_display_caps_legacy16(unsigned long arg)
 	return ret;
 }
 
+/*
+ * HTC/Vernee Android 8.1 HWC uses an extended display-caps UAPI:
+ * _IOW('O', 219, 140-byte struct). The MT6735 BSP uses nr 218 and a smaller
+ * disp_caps_info; nr 219 is otherwise INSERT_SESSION_BUFFERS. Match the full
+ * ioctl value and return the shared caps fields in the layout HWC reads.
+ */
+struct disp_caps_info_o81_hwc {
+	u32 output_mode;
+	u32 output_pass;
+	u32 max_layer_num;
+	u32 disp_feature;
+	s32 is_support_frame_cfg_ioctl;
+	s32 is_output_rotated;
+	s32 lcm_degree;
+	u8 reserved[0x8c - 7 * sizeof(u32)];
+};
+
+static long _ioctl_get_display_caps_o81_hwc(unsigned long arg)
+{
+	disp_caps_info caps_info;
+	struct disp_caps_info_o81_hwc hwc_caps;
+	void __user *argp = (void __user *)arg;
+
+	BUILD_BUG_ON(sizeof(hwc_caps) != 0x8c);
+	memset(&hwc_caps, 0, sizeof(hwc_caps));
+	_fill_display_caps_info(&caps_info);
+	hwc_caps.output_mode = caps_info.output_mode;
+	hwc_caps.output_pass = caps_info.output_pass;
+	hwc_caps.max_layer_num = caps_info.max_layer_num;
+	hwc_caps.disp_feature = caps_info.disp_feature;
+	hwc_caps.is_support_frame_cfg_ioctl = caps_info.is_support_frame_cfg_ioctl;
+	hwc_caps.is_output_rotated = caps_info.is_output_rotated;
+
+	if (copy_to_user(argp, &hwc_caps, sizeof(hwc_caps)))
+		return -EFAULT;
+	return 0;
+}
+
 static int _ioctl_wait_vsync_config(disp_session_vsync_config *vsync_config)
 {
 	int ret = 0;
@@ -2425,6 +2463,8 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case DISP_IOCTL_INSERT_SESSION_BUFFERS:
 	case DISP_IO(219):
 		return _ioctl_insert_session_buffers(arg);
+	case 0x408c4fdb: /* HTC/Vernee Oreo extended GET_DISPLAY_CAPS ABI */
+		return _ioctl_get_display_caps_o81_hwc(arg);
 	case DISP_IOCTL_AAL_EVENTCTL:
 	case DISP_IOCTL_AAL_GET_HIST:
 	case DISP_IOCTL_AAL_INIT_REG:

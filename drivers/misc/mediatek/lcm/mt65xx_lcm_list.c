@@ -6,6 +6,7 @@
 #include <linux/delay.h>
 extern LCM_DRIVER nt35532_fhd_dsi_vdo_panda_lcm_drv;
 extern LCM_DRIVER nt35596_fhd_dsi_vdo_auo_lcm_drv;
+extern LCM_DRIVER b101uan07_fhd_dsi_vdo_tps65132_lcm_drv;
 extern LCM_DRIVER nt35532_fhd_dsi_vdo_sharp_lcm_drv;
 /* #include <mach/mt_gpio.h> */
 #endif
@@ -23,8 +24,15 @@ extern LCM_DRIVER nt35532_fhd_dsi_vdo_sharp_lcm_drv;
 #endif
 
 LCM_DRIVER *lcm_driver_list[] = {
+#if defined(B101UAN07_FHD_DSI_VDO_TPS65132)
+    &b101uan07_fhd_dsi_vdo_tps65132_lcm_drv,
+#endif
+#if defined(NT35596_FHD_DSI_VDO_AUO)
     &nt35596_fhd_dsi_vdo_auo_lcm_drv,
+#endif
+#if defined(NT35532_FHD_DSI_VDO_PANDA)
     &nt35532_fhd_dsi_vdo_panda_lcm_drv,
+#endif
 #if defined(MTK_LCM_DEVICE_TREE_SUPPORT)
 	&lcm_common_drv,
 #else

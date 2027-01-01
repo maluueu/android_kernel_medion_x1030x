@@ -1709,13 +1709,15 @@ int _ioctl_set_input_buffer(unsigned long arg)
  * ARM64 Lenovo k5fpr Oreo HWC, updateOverlayInputs @ 0x27584:
  * ioctl 0x45b04fce, header 16 bytes, twelve 120-byte input slots.
  * These offsets come from the shipped HWC, not the older published BSP header.
+ * Blend factors are u32 at 0x1c/0x20; bytes 0x74/0x75 are layer metadata.
  * Reserved fields are intentionally not interpreted. Existing native ABI stays
  * unchanged; only this exact ioctl selects the packed translator.
  */
 struct disp_input_lenovo120 {
 	u64 src_base_addr, src_phy_addr;
-	u32 buffer_source, security, src_fmt, src_use_color_key, src_color_key, yuv_range;
-	u8 reserved28[12];
+	u32 buffer_source, security, src_fmt, src_alpha, dst_alpha, yuv_range;
+	u32 src_use_color_key, src_color_key;
+	u8 reserved30[4];
 	u32 next_buff_idx;
 	u8 reserved38[20];
 	u32 frm_sequence;
@@ -1723,7 +1725,7 @@ struct disp_input_lenovo120 {
 	u16 src_pitch, src_offset_x, src_offset_y, src_width, src_height;
 	u16 tgt_offset_x, tgt_offset_y, tgt_width, tgt_height;
 	u8 alpha_enable, alpha, sur_aen, reserved6f;
-	u8 layer_id, layer_enable, reserved72, layer_rotation, src_alpha, dst_alpha;
+	u8 layer_id, layer_enable, reserved72, layer_rotation, layer_type, video_rotation;
 	u8 reserved76[2];
 };
 
@@ -1740,6 +1742,8 @@ static int _ioctl_set_input_lenovo1456(unsigned long arg)
 	int ret = -ENOMEM;
 
 	BUILD_BUG_ON(sizeof(struct disp_input_lenovo120) != 120);
+	BUILD_BUG_ON(offsetof(struct disp_input_lenovo120, src_alpha) != 0x1c);
+	BUILD_BUG_ON(offsetof(struct disp_input_lenovo120, dst_alpha) != 0x20);
 	BUILD_BUG_ON(offsetof(struct disp_input_lenovo120, src_pitch) != 0x5a);
 	BUILD_BUG_ON(offsetof(struct disp_input_lenovo120, layer_id) != 0x70);
 	BUILD_BUG_ON(sizeof(struct disp_input_lenovo1456) != 1456);

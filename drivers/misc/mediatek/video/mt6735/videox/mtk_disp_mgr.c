@@ -1662,42 +1662,145 @@ static int set_primary_buffer(disp_session_input_config *input)
 
 }
 
-int _ioctl_set_input_buffer(unsigned long arg)
+/* Common submission path for native and packed Lenovo HWC layer layouts. */
+static int _set_input_buffer(disp_session_input_config *session_input)
 {
 	int ret = 0;
-	void __user *argp = (void __user *)arg;
-	unsigned int session_id = 0;
-	disp_session_input_config session_input;
+	unsigned int session_id;
 	disp_session_sync_info *session_info;
 
-	if (copy_from_user(&session_input, argp, sizeof(session_input))) {
-		DISPMSG("[FB]: copy_from_user failed! line:%d\n", __LINE__);
-		return -EFAULT;
-	}
-	session_input.setter = SESSION_USER_HWC;
-	session_id = session_input.session_id;
+	session_input->setter = SESSION_USER_HWC;
+	session_id = session_input->session_id;
 	session_info = disp_get_session_sync_info_for_debug(session_id);
 
 	if (session_info)
-		dprec_start(&session_info->event_setinput, 0, session_input.config_layer_num);
+		dprec_start(&session_info->event_setinput, 0, session_input->config_layer_num);
 
 	DISPPR_FENCE("S+/%s%d/count%d\n", disp_session_mode_spy(session_id),
-		     DISP_SESSION_DEV(session_id), session_input.config_layer_num);
+		     DISP_SESSION_DEV(session_id), session_input->config_layer_num);
 
 	if (DISP_SESSION_TYPE(session_id) == DISP_SESSION_PRIMARY) {
-		ret = set_primary_buffer(&session_input);
+		ret = set_primary_buffer(session_input);
 	} else if (DISP_SESSION_TYPE(session_id) == DISP_SESSION_EXTERNAL) {
-		ret = set_external_buffer(&session_input);
+		ret = set_external_buffer(session_input);
 	} else if (DISP_SESSION_TYPE(session_id) == DISP_SESSION_MEMORY) {
-		ret = set_memory_buffer(&session_input);
+		ret = set_memory_buffer(session_input);
 	} else {
 		DISPERR("session type is wrong:0x%08x\n", session_id);
 		return -1;
 	}
 
 	if (session_info)
-		dprec_done(&session_info->event_setinput, 0, session_input.config_layer_num);
+		dprec_done(&session_info->event_setinput, 0, session_input->config_layer_num);
 
+	return ret;
+}
+
+int _ioctl_set_input_buffer(unsigned long arg)
+{
+	disp_session_input_config session_input;
+
+	if (copy_from_user(&session_input, (void __user *)arg, sizeof(session_input)))
+		return -EFAULT;
+	return _set_input_buffer(&session_input);
+}
+
+/*
+ * ARM64 Lenovo k5fpr Oreo HWC, updateOverlayInputs @ 0x27584:
+ * ioctl 0x45b04fce, header 16 bytes, twelve 120-byte input slots.
+ * These offsets come from the shipped HWC, not the older published BSP header.
+ * Reserved fields are intentionally not interpreted. Existing native ABI stays
+ * unchanged; only this exact ioctl selects the packed translator.
+ */
+struct disp_input_lenovo120 {
+	u64 src_base_addr, src_phy_addr;
+	u32 buffer_source, security, src_fmt, src_use_color_key, src_color_key, yuv_range;
+	u8 reserved28[12];
+	u32 next_buff_idx;
+	u8 reserved38[20];
+	u32 frm_sequence;
+	u8 reserved50[10];
+	u16 src_pitch, src_offset_x, src_offset_y, src_width, src_height;
+	u16 tgt_offset_x, tgt_offset_y, tgt_width, tgt_height;
+	u8 alpha_enable, alpha, sur_aen, reserved6f;
+	u8 layer_id, layer_enable, reserved72, layer_rotation, src_alpha, dst_alpha;
+	u8 reserved76[2];
+};
+
+struct disp_input_lenovo1456 {
+	u32 setter, session_id, config_layer_num, reserved;
+	struct disp_input_lenovo120 config[12];
+};
+
+static int _ioctl_set_input_lenovo1456(unsigned long arg)
+{
+	struct disp_input_lenovo1456 *packed;
+	disp_session_input_config *native;
+	unsigned int i;
+	int ret = -ENOMEM;
+
+	BUILD_BUG_ON(sizeof(struct disp_input_lenovo120) != 120);
+	BUILD_BUG_ON(offsetof(struct disp_input_lenovo120, src_pitch) != 0x5a);
+	BUILD_BUG_ON(offsetof(struct disp_input_lenovo120, layer_id) != 0x70);
+	BUILD_BUG_ON(sizeof(struct disp_input_lenovo1456) != 1456);
+	packed = kmalloc(sizeof(*packed), GFP_KERNEL);
+	native = kzalloc(sizeof(*native), GFP_KERNEL);
+	if (!packed || !native)
+		goto out;
+	if (copy_from_user(packed, (void __user *)arg, sizeof(*packed))) {
+		ret = -EFAULT;
+		goto out;
+	}
+	if (!packed->config_layer_num || packed->config_layer_num > ARRAY_SIZE(native->config)) {
+		ret = -EINVAL;
+		goto out;
+	}
+	native->session_id = packed->session_id;
+	native->config_layer_num = packed->config_layer_num;
+	for (i = 0; i < native->config_layer_num; ++i) {
+		const struct disp_input_lenovo120 *src = &packed->config[i];
+		disp_input_config *dst = &native->config[i];
+
+		if (src->layer_id >= ARRAY_SIZE(native->config)) {
+			ret = -EINVAL;
+			goto out;
+		}
+		dst->src_base_addr = (void *)(unsigned long)src->src_base_addr;
+		dst->src_phy_addr = (void *)(unsigned long)src->src_phy_addr;
+#define COPY_LENOVO_FIELD(field) dst->field = src->field
+		COPY_LENOVO_FIELD(buffer_source);
+		COPY_LENOVO_FIELD(security);
+		COPY_LENOVO_FIELD(src_fmt);
+		COPY_LENOVO_FIELD(src_use_color_key);
+		COPY_LENOVO_FIELD(src_color_key);
+		COPY_LENOVO_FIELD(yuv_range);
+		COPY_LENOVO_FIELD(next_buff_idx);
+		COPY_LENOVO_FIELD(frm_sequence);
+		COPY_LENOVO_FIELD(src_pitch);
+		COPY_LENOVO_FIELD(src_offset_x);
+		COPY_LENOVO_FIELD(src_offset_y);
+		COPY_LENOVO_FIELD(src_width);
+		COPY_LENOVO_FIELD(src_height);
+		COPY_LENOVO_FIELD(tgt_offset_x);
+		COPY_LENOVO_FIELD(tgt_offset_y);
+		COPY_LENOVO_FIELD(tgt_width);
+		COPY_LENOVO_FIELD(tgt_height);
+		COPY_LENOVO_FIELD(alpha_enable);
+		COPY_LENOVO_FIELD(alpha);
+		COPY_LENOVO_FIELD(sur_aen);
+		COPY_LENOVO_FIELD(layer_id);
+		COPY_LENOVO_FIELD(layer_enable);
+		COPY_LENOVO_FIELD(layer_rotation);
+		COPY_LENOVO_FIELD(src_alpha);
+		COPY_LENOVO_FIELD(dst_alpha);
+#undef COPY_LENOVO_FIELD
+	}
+	ret = _set_input_buffer(native);
+	pr_info_once("[x1030x] Lenovo packed input translated: session=%#x layers=%u ret=%d\n",
+		     native->session_id, native->config_layer_num, ret);
+out:
+	kfree(native);
+	kfree(packed);
 	return ret;
 }
 
@@ -2515,6 +2618,11 @@ long mtk_disp_mgr_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case DISP_IOCTL_PREPARE_INPUT_BUFFER:
 	case DISP_IO(204):
 		return _ioctl_prepare_buffer(arg, PREPARE_INPUT_FENCE);
+	case DISP_IOW(206, struct disp_input_lenovo1456):
+		mutex_lock(&disp_session_lifecycle_lock);
+		ret = _ioctl_set_input_lenovo1456(arg);
+		mutex_unlock(&disp_session_lifecycle_lock);
+		break;
 	case DISP_IOCTL_SET_INPUT_BUFFER:
 	case DISP_IO(206):
 		mutex_lock(&disp_session_lifecycle_lock);

@@ -2151,13 +2151,24 @@ int _ioctl_wait_vsync(unsigned long arg)
 {
 	void __user *argp = (void __user *)arg;
 	disp_session_vsync_config vsync_config;
+	int ret;
 
 	if (copy_from_user(&vsync_config, argp, sizeof(vsync_config))) {
 		DISPMSG("[FB]: copy_from_user failed! line:%d\n", __LINE__);
 		return -EFAULT;
 	}
 
-	return _ioctl_wait_vsync_config(&vsync_config);
+	ret = _ioctl_wait_vsync_config(&vsync_config);
+	if (ret)
+		return ret;
+
+	/* WAIT_FOR_VSYNC is an in/out ioctl: HWC consumes the returned timestamp. */
+	if (copy_to_user(argp, &vsync_config, sizeof(vsync_config))) {
+		DISPMSG("[FB]: copy_to_user vsync failed! line:%d\n", __LINE__);
+		return -EFAULT;
+	}
+
+	return 0;
 }
 
 int _ioctl_wait_vsync_legacy16(unsigned long arg)
@@ -2175,7 +2186,21 @@ int _ioctl_wait_vsync_legacy16(unsigned long arg)
 	vsync_config.session_id = legacy_config.session_id;
 	vsync_config.vsync_cnt = legacy_config.vsync_cnt;
 	vsync_config.vsync_ts = legacy_config.vsync_ts;
-	return _ioctl_wait_vsync_config(&vsync_config);
+	{
+		int ret = _ioctl_wait_vsync_config(&vsync_config);
+
+		if (ret)
+			return ret;
+
+		legacy_config.vsync_cnt = vsync_config.vsync_cnt;
+		legacy_config.vsync_ts = vsync_config.vsync_ts;
+		if (copy_to_user(argp, &legacy_config, sizeof(legacy_config))) {
+			DISPMSG("[FB]: copy_to_user legacy vsync failed! line:%d\n", __LINE__);
+			return -EFAULT;
+		}
+	}
+
+	return 0;
 }
 
 int _ioctl_set_vsync(unsigned long arg)

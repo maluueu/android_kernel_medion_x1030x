@@ -48,7 +48,10 @@ ion_phys_addr_t ion_fb_allocate(struct ion_heap *heap, unsigned long size,
 	unsigned long offset = gen_pool_alloc(fb_heap->pool, size);
 
 	if (!offset) {
-		IONMSG("[ion_fb_alloc]:fail!\n");
+		IONMSG("[ion_fb_alloc]:fail size=0x%lx align=0x%lx base=0x%llx total=0x%lx free=0x%lx\n",
+			size, align, (unsigned long long)fb_heap->base,
+			(unsigned long)gen_pool_size(fb_heap->pool),
+			(unsigned long)gen_pool_avail(fb_heap->pool));
 		return ION_CARVEOUT_ALLOCATE_FAIL;
 	}
 

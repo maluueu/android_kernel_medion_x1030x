@@ -28,6 +28,31 @@ static DECLARE_WAIT_QUEUE_HEAD(waiter);
 static DEFINE_MUTEX(i2c_access);
 unsigned int tpd_rst_gpio_number = 0;
 unsigned int tpd_int_gpio_number = 0;
+static bool gtp_use_platform_pinctrl;
+
+static void gtp_gpio_output(unsigned int pin, int level)
+{
+	if (gtp_use_platform_pinctrl)
+		tpd_gpio_output(pin == tpd_int_gpio_number ? 1 : 0, level);
+	else
+		gpio_direction_output(pin, level);
+}
+
+static void gtp_gpio_as_input(unsigned int pin)
+{
+	if (gtp_use_platform_pinctrl)
+		tpd_gpio_as_int(1);
+	else
+		gpio_direction_input(pin);
+}
+
+static void gtp_free_gpios(void)
+{
+	if (!gtp_use_platform_pinctrl) {
+		gpio_free(tpd_rst_gpio_number);
+		gpio_free(tpd_int_gpio_number);
+	}
+}
 
 
 #ifdef CONFIG_GTP_HAVE_TOUCH_KEY
@@ -127,6 +152,15 @@ static int of_get_gt9xx_platform_data(struct device *dev)
 	}
 	tpd_rst_gpio_number = of_get_named_gpio(dev->of_node, "rst-gpio", 0);
 	tpd_int_gpio_number = of_get_named_gpio(dev->of_node, "int-gpio", 0);
+	if (!gpio_is_valid(tpd_rst_gpio_number) || !gpio_is_valid(tpd_int_gpio_number)) {
+		/* X10302 describes reset/interrupt states on the MTK touch platform,
+		 * not GPIO properties on cap_touch. Values 0/1 are logical selectors.
+		 */
+		gtp_use_platform_pinctrl = true;
+		tpd_rst_gpio_number = 0;
+		tpd_int_gpio_number = 1;
+		GTP_INFO("Using MTK touch platform pinctrl states");
+	}
 	/*ret = of_property_read_u32(dev->of_node, "rst-gpio", &num);
 	if (!ret)
 		tpd_rst_gpio_number = num;
@@ -854,19 +888,19 @@ Note:
 void gtp_int_sync(void)
 {
 	GTP_DEBUG("There is pull up resisitor attached on the INT pin~!");
-	gpio_direction_output(tpd_int_gpio_number, 0);
+	gtp_gpio_output(tpd_int_gpio_number, 0);
 	msleep(50);
-	gpio_direction_input(tpd_int_gpio_number);
+	gtp_gpio_as_input(tpd_int_gpio_number);
 }
 
 void gtp_reset_guitar(struct i2c_client *client, s32 ms)
 {
 	GTP_INFO("GTP RESET!");
-	gpio_direction_output(tpd_rst_gpio_number, 0);
+	gtp_gpio_output(tpd_rst_gpio_number, 0);
 	msleep(ms);
-	gpio_direction_output(tpd_int_gpio_number, client->addr == 0x14);
+	gtp_gpio_output(tpd_int_gpio_number, client->addr == 0x14);
 	msleep(20);
-	gpio_direction_output(tpd_rst_gpio_number, 1);
+	gtp_gpio_output(tpd_rst_gpio_number, 1);
 	msleep(20);
 	gtp_int_sync();
 
@@ -878,8 +912,8 @@ static int tpd_power_on(struct i2c_client *client)
 	int reset_count = 0;
 
 reset_proc:
-	gpio_direction_output(tpd_int_gpio_number, 0);
-	gpio_direction_output(tpd_rst_gpio_number, 0);
+	gtp_gpio_output(tpd_int_gpio_number, 0);
+	gtp_gpio_output(tpd_rst_gpio_number, 0);
 	msleep(20);
 	/* power on, need confirm with SA */
 	GTP_ERROR("turn on power reg-vgp6\n");
@@ -964,30 +998,38 @@ static int tpd_irq_registration(void)
 	struct device_node *node = NULL;
 	int ret = 0;
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,cap_touch");
+	if (gtp_use_platform_pinctrl)
+		node = of_find_matching_node(NULL, touch_of_match);
+	else
+		node = of_find_compatible_node(NULL, NULL, "mediatek,cap_touch");
 	if (node) {
 		/*touch_irq = gpio_to_irq(tpd_int_gpio_number);*/
 		touch_irq = irq_of_parse_and_map(node, 0);
+		of_node_put(node);
+		if (!touch_irq)
+			return -EINVAL;
+		gtp_gpio_as_input(tpd_int_gpio_number);
 
 		if (!int_type) {/* EINTF_TRIGGER */
 			ret =
 			    request_irq(touch_irq, tpd_interrupt_handler, IRQF_TRIGGER_RISING,
 					TPD_DEVICE, NULL);
 			gtp_eint_trigger_type = IRQF_TRIGGER_RISING;
-			if (ret > 0)
+			if (ret < 0)
 				GTP_ERROR("tpd request_irq IRQ LINE NOT AVAILABLE!.");
 		} else {
 			ret =
 			    request_irq(touch_irq, tpd_interrupt_handler,
 					IRQF_TRIGGER_FALLING, TPD_DEVICE, NULL);
 			gtp_eint_trigger_type = IRQF_TRIGGER_FALLING;
-			if (ret > 0)
+			if (ret < 0)
 				GTP_ERROR("tpd request_irq IRQ LINE NOT AVAILABLE!.");
 		}
 	} else {
 		GTP_ERROR("[%s] tpd request_irq can not find touch eint device node!.", __func__);
+		return -ENODEV;
 	}
-	return 0;
+	return ret;
 }
 
 
@@ -1005,19 +1047,21 @@ static s32 tpd_i2c_probe(struct i2c_client *client, const struct i2c_device_id *
 #endif
 
 	of_get_gt9xx_platform_data(&client->dev);
-	/* configure the gpio pins */
-	ret = gpio_request_one(tpd_rst_gpio_number, GPIOF_OUT_INIT_LOW,
-				 "touchp_reset");
-	if (ret < 0) {
-		GTP_ERROR("Unable to request gpio reset_pin\n");
-		return -1;
-	}
-	ret = gpio_request_one(tpd_int_gpio_number, GPIOF_IN,
-				 "tpd_int");
-	if (ret < 0) {
-		GTP_ERROR("Unable to request gpio int_pin\n");
-		gpio_free(tpd_rst_gpio_number);
-		return -1;
+	if (!gtp_use_platform_pinctrl) {
+		/* configure the gpio pins */
+		ret = gpio_request_one(tpd_rst_gpio_number, GPIOF_OUT_INIT_LOW,
+					 "touchp_reset");
+		if (ret < 0) {
+			GTP_ERROR("Unable to request gpio reset_pin\n");
+			return -1;
+		}
+		ret = gpio_request_one(tpd_int_gpio_number, GPIOF_IN,
+					 "tpd_int");
+		if (ret < 0) {
+			GTP_ERROR("Unable to request gpio int_pin\n");
+			gpio_free(tpd_rst_gpio_number);
+			return -1;
+		}
 	}
 	i2c_client_point = client;
 	ret = tpd_power_on(client);
@@ -1096,7 +1140,9 @@ static s32 tpd_i2c_probe(struct i2c_client *client, const struct i2c_device_id *
 #endif
 
 
-	tpd_irq_registration();
+	ret = tpd_irq_registration();
+	if (ret < 0)
+		goto out;
 	/*enable_irq(touch_irq);*/
 
 
@@ -1127,8 +1173,7 @@ static s32 tpd_i2c_probe(struct i2c_client *client, const struct i2c_device_id *
 	GTP_INFO("%s, success run Done", __func__);
 	return 0;
 out:
-	gpio_free(tpd_rst_gpio_number);
-	gpio_free(tpd_int_gpio_number);
+	gtp_free_gpios();
 	return -1;
 }
 
@@ -1152,8 +1197,7 @@ static int tpd_i2c_remove(struct i2c_client *client)
 #ifdef CONFIG_GTP_ESD_PROTECT
 	destroy_workqueue(gtp_charger_check_workqueue);
 #endif
-	gpio_free(tpd_rst_gpio_number);
-	gpio_free(tpd_int_gpio_number);
+	gtp_free_gpios();
 	return 0;
 }
 #ifdef CONFIG_GTP_CHARGER_DETECT
@@ -1495,6 +1539,8 @@ static int tpd_local_init(void)
 	int retval;
 
 	tpd->reg = regulator_get(tpd->tpd_dev, "vtouch");
+	if (IS_ERR(tpd->reg))
+		return PTR_ERR(tpd->reg);
 	retval = regulator_set_voltage(tpd->reg, 2800000, 3300000);
 	if (retval != 0) {
 		TPD_DMESG("Failed to set reg-vgp6 voltage: %d\n", retval);
@@ -1568,7 +1614,7 @@ static s8 gtp_enter_sleep(struct i2c_client *client)
 	s8 retry = 0;
 	u8 i2c_control_buf[3] = {(u8)(GTP_REG_SLEEP >> 8), (u8)GTP_REG_SLEEP, 5};
 
-	gpio_direction_output(tpd_int_gpio_number, 0);
+	gtp_gpio_output(tpd_int_gpio_number, 0);
 	msleep(20);
 
 	while (retry++ < 5) {
@@ -1583,7 +1629,7 @@ static s8 gtp_enter_sleep(struct i2c_client *client)
 
 #else
 
-	gpio_direction_output(tpd_rst_gpio_number, 0);
+	gtp_gpio_output(tpd_rst_gpio_number, 0);
 	msleep(20);
 
 	ret = regulator_disable(tpd->reg);
@@ -1633,9 +1679,9 @@ static s8 gtp_wakeup_sleep(struct i2c_client *client)
 #else
 
 	while (retry++ < 10) {
-		gpio_direction_output(tpd_int_gpio_number, 1);
+		gtp_gpio_output(tpd_int_gpio_number, 1);
 		msleep(20);
-		gpio_direction_output(tpd_int_gpio_number, 0);
+		gtp_gpio_output(tpd_int_gpio_number, 0);
 		msleep(20);
 		ret = gtp_i2c_test(client);
 
